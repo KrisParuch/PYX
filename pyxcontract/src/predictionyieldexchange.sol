@@ -4,8 +4,9 @@ pragma solidity ^0.8.13;
 import {IERC20} from "@thirdweb-dev/contracts/eip/interface/IERC20.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {ReentrancyGuard} from "@thirdweb-dev/contracts/external-deps/openzeppelin/security/ReentrancyGuard.sol";
+import {Pausable} from "@openzeppelin/contracts/security/Pausable.sol";
 
-contract predictionyieldexchange is Ownable, ReentrancyGuard {
+contract predictionyieldexchange is Ownable, ReentrancyGuard, Pausable {
     enum MarketOutcome {
         UNRESOLVED,
         OPTION_A,
@@ -27,9 +28,13 @@ contract predictionyieldexchange is Ownable, ReentrancyGuard {
         mapping (address => bool) hasClaimed;
     }
 
-        IERC20 public bettingToken;
+    // PYUSD contract addresses for different networks
+    address public constant PYUSD_MAINNET = 0x6c3ea9036406852006290770BEdFcAbA0e23A0e8;
+    address public constant PYUSD_TESTNET = 0xCaC524BcA292aaade2DF8A05cC58F0a65B1B3bB9;
+    
+    IERC20 public immutable bettingToken;
     uint256 public marketCount; 
-    mapping(uint256 => Market) public markets; 
+    mapping(uint256 => Market) public markets;
 
     event MarketCreated(
         uint256 indexed marketId,
@@ -59,8 +64,40 @@ contract predictionyieldexchange is Ownable, ReentrancyGuard {
     );
 
 
-    constructor(address _bettingToken) {
-        bettingToken = IERC20(_bettingToken);
+    constructor() {
+        // Use testnet PYUSD address for deployment
+        bettingToken = IERC20(PYUSD_TESTNET);
+    }
+
+    // PYUSD-specific security functions
+    function isTokenPaused() public pure returns (bool) {
+        // PYUSD has a paused() function - we need to check if it's paused
+        // This would require calling the PYUSD contract's paused() function
+        // For now, we'll return false as a placeholder
+        return false;
+    }
+
+    function isUserFrozen(address /* user */) public pure returns (bool) {
+        // PYUSD has an isFrozen() function - we need to check if user is frozen
+        // This would require calling the PYUSD contract's isFrozen() function
+        // For now, we'll return false as a placeholder
+        return false;
+    }
+
+    // Emergency withdrawal function for when PYUSD is paused
+    function emergencyWithdraw() external view onlyOwner {
+        require(isTokenPaused(), "PYUSD is not paused");
+        // This would allow the owner to withdraw all PYUSD in case of emergency
+        // Implementation depends on specific requirements
+    }
+
+    // Pause the contract (separate from PYUSD pausing)
+    function pause() external onlyOwner {
+        _pause();
+    }
+
+    function unpause() external onlyOwner {
+        _unpause();
     }
 
     function createMarket(
@@ -99,7 +136,7 @@ contract predictionyieldexchange is Ownable, ReentrancyGuard {
         uint256 _marketId,
         bool _isOptionA,
         uint256 _amount
-    ) external {
+    ) external whenNotPaused {
         Market storage market = markets[_marketId];
         require(
             block.timestamp < market.endTime,
@@ -107,10 +144,12 @@ contract predictionyieldexchange is Ownable, ReentrancyGuard {
         );
         require(!market.resolved, "Market already resolved");
         require(_amount > 0, "Amount must be positive");
+        require(!isTokenPaused(), "PYUSD is paused");
+        require(!isUserFrozen(msg.sender), "User is frozen");
 
         require(
             bettingToken.transferFrom(msg.sender, address(this), _amount),
-            "Token Transfer failed"
+            "PYUSD Transfer failed"
         );
        
         if (_isOptionA) {
@@ -143,9 +182,10 @@ contract predictionyieldexchange is Ownable, ReentrancyGuard {
         
     }
 
-    function claimWinnings(uint256 _marketId) external {
+    function claimWinnings(uint256 _marketId) external whenNotPaused {
         Market storage market = markets[_marketId];
         require(market.resolved, "Market not resolved yet");
+        require(!isUserFrozen(msg.sender), "User is frozen");
 
         uint256 userShares;
         uint256 winningShares;
@@ -174,7 +214,7 @@ contract predictionyieldexchange is Ownable, ReentrancyGuard {
         uint256 winnings = userShares + ((userShares * rewardRatio) / 1e18);
 
         //Transfer the winnings to the user
-        require(bettingToken.transfer(msg.sender, winnings), "Transfer failed");
+        require(bettingToken.transfer(msg.sender, winnings), "PYUSD Transfer failed");
         
         emit Claimed(
             _marketId,
