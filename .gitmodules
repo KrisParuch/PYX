@@ -1,0 +1,3 @@
+[submodule "pyxcontract/lib/forge-std"]
+	path = pyxcontract/lib/forge-std
+	url = https://github.com/foundry-rs/forge-std.git
